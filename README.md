@@ -44,6 +44,7 @@ Folders are prefixed by product, following the VeeamHub convention:
 
 | Prompt | Description | Output |
 | ------ | ----------- | ------ |
+| [VB365-BulkRestoreOnPrem](VB365-BulkRestoreOnPrem/) | Restore a CSV of mailboxes to on-premises Exchange and sites to on-premises SharePoint in parallel, keeping Exchange restores inside the restore account's EWS concurrency budget (`EWSMaxConcurrency`, 27 by default, capped at 100). Read-only Plan mode, per-worker restore sessions, backoff and worker reduction on throttling, resume from a previous run. PowerShell or REST API variants | PowerShell or Python script, CSV results |
 | [VB365-RemoveLegacyUserData](VB365-RemoveLegacyUserData/) | Remove backed-up user data from legacy VB365 repositories (primary and backup copy) for a CSV of UPNs, using `Remove-VBOEntityData`. Read-only by default, matches on UPN against backed-up data so leavers are found, refuses ambiguous matches, and verifies the result. For clean-up after a move to Veeam Data Cloud | PowerShell script, CSV results |
 
 ### Veeam Backup for Microsoft Azure
