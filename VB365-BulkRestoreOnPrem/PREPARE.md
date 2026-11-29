@@ -208,10 +208,13 @@ Import-Module SharePointServer (Subscription Edition). Try both.
   Get-SPWebApplication -Identity <url>
   Get-SPManagedPath -WebApplication <wa> [-Identity <path>]
   Get-SPContentDatabase -WebApplication <wa> / -Site <site>
-      (MaximumSiteCount, CurrentSiteCount, DiskSizeRequired)
+      (MaximumSiteCount, WarningSiteCount, CurrentSiteCount, DiskSizeRequired)
   Get-SPSite -Identity <url> [-ErrorAction SilentlyContinue]
       (Owner, SecondaryContact, RootWeb.WebTemplate, RootWeb.Configuration,
-       RootWeb.Language)
+       RootWeb.Language). The site's template ID in the same form as the
+      CSV Template column (for example STS#0) is RootWeb.WebTemplate + "#" +
+      RootWeb.Configuration. Compare that whole string, case-insensitive,
+      never WebTemplate alone.
   New-SPSite -Url <url> -OwnerAlias <account> -Template <name#config>
       [-Language <lcid>] [-ContentDatabase <db>] [-SecondaryOwnerAlias]
   Get-SPUser -Web <url> [-Identity <login>] (IsSiteAdmin tells you whether
@@ -256,11 +259,13 @@ Requirements:
    blank. Reject blank and duplicate targets and malformed URLs first.
 2. For each target, check in order and stop at the first failure for that
    row: the web application exists; the managed path exists; the content
-   database, if given, exists and has room (CurrentSiteCount below
-   MaximumSiteCount); the Owner resolves as a claims principal.
+   database, if given, exists; the Owner resolves as a claims principal.
+   Database capacity is checked for the whole run, not row by row: see
+   requirement 6.
 3. Classify. The classification only decides whether the site collection
    has to be created. It does not decide the final Status.
-   a. Exists, and the template matches and, if the row gives a Language,
+   a. Exists, and the template matches (WebTemplate#Configuration compared
+      as a whole string, case-insensitive, with the Template column) and, if the row gives a Language,
       the language matches too: exists, no need to create it.
    b. Exists, but the template differs, or a Language is given and it
       differs: Conflict, naming both values, because restoring into a
@@ -269,8 +274,9 @@ Requirements:
    c. Missing: Planned for creation, created in Apply only when
       -CreateMissingSites is given, with New-SPSite using the Template,
       Language, Owner and ContentDatabase from the row. Without
-      -CreateMissingSites, the row is Skip with a Detail saying the restore
-      may need the site to exist, and gets no further changes.
+      -CreateMissingSites, the row is Action Skip and Status Planned, with a
+      Detail saying the restore may need the site to exist, and gets no
+      further changes. Never mark a site that does not exist as Ready.
    Every site from a, and every site created from c, then goes through
    requirement 4. Its final Status is Ready only if requirement 4 needed
    no change, Updated if requirement 4 made a change to an existing site,
@@ -291,9 +297,20 @@ Requirements:
    the ones that do not. Apart from the restore account in requirement 4,
    do not create or change users in SharePoint.
    Remind me in the summary that AD users come from pre-script 1.
-6. Sizes: print, per content database, the current size and the number of
-   sites that will land in it, and warn when a database will be over
-   200 GB, Microsoft's general guidance for content databases.
+6. Capacity and sizes: before Apply creates anything, count the sites this
+   run will create in each content database named in the ContentDatabase
+   column, and check CurrentSiteCount plus that count against
+   MaximumSiteCount (and warn against WarningSiteCount). If a database
+   cannot take all of its new sites, mark every row planned for it as
+   Conflict in Plan, and refuse to start Apply, rather than failing part
+   way through. For rows with no ContentDatabase, SharePoint picks the
+   database, so check the total free site slots across the web
+   application's online content databases against the number of such new
+   sites. Re-read the counts just before each New-SPSite and stop
+   creating sites if one is now full. Also print, per content database,
+   the current size and the number of sites that will land in it, and
+   warn when a database will be over 200 GB, Microsoft's general guidance
+   for content databases.
 7. -Limit N for a canary run, as in the shared rules.
 8. Output: the results CSV doubles as the restore script's
    -PreparedTargets input.
@@ -303,7 +320,11 @@ cmdlet mocked, covering: an existing matching site; an existing matching
 site where the restore account is not yet an admin, which gets the grant
 and ends as Updated; a template mismatch; a matching template with a
 different language (Conflict);
-a missing site with and without -CreateMissingSites; a missing managed
+a missing site with and without -CreateMissingSites (without it, Status
+Planned, never Ready); a template given as sts#0 matching a site with
+WebTemplate STS and Configuration 0, and STS#0 not matching STS#1; three
+new sites for a content database with two free slots refused before any
+are created; a missing managed
 path; a full content database; an owner that does not resolve;
 -GrantRestoreAccountAdmin then Revert, with the primary and secondary
 owners unchanged throughout and a site where the restore account was

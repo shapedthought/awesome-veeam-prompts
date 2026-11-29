@@ -297,8 +297,15 @@ Requirements:
 10. Progress: print a line every 60 seconds with rows done, in flight,
     queued and failed, current Exchange workers, and throttling events in
     the last five minutes.
-11. Exit code: 0 only if every row succeeded. Non-zero if anything failed,
-    was ambiguous, was not found or ran out of retries.
+11. Exit code. Record why each Skipped row was skipped in the error
+    column (ResumedAlreadySucceeded, or the preparation status). Then:
+    0 when every row is Planned (in Plan mode), Succeeded, or skipped
+    because -ResumeFrom showed it already succeeded.
+    1 when any row Failed, was NotFound or Ambiguous, or ran out of
+    retries.
+    2 when nothing failed but some rows were skipped because
+    -PreparedTargets did not mark their target ready, so they were not
+    restored.
 12. Logging: Start-Transcript (Variant A) or a log file (Variant B) next to
     the results file, timestamped.
 13. Help: comment-based help (Variant A) or --help text (Variant B) with
@@ -314,7 +321,8 @@ with the same email; the email property missing from the mocked object;
 three throttling errors in a row reducing the worker count; one row
 failing while the others succeed; -Limit 1; -ResumeFrom skipping succeeded
 rows; -PreparedTargets skipping a row whose target is Conflict; Variant B
-stopping when neither RestoreChanged nor RestoreDeleted is given; Plan mode making no restore call; no password appearing in any
+stopping when neither RestoreChanged nor RestoreDeleted is given; Plan mode making no restore call and exiting 0; exit code 2 when
+the only problem is a row skipped by -PreparedTargets; no password appearing in any
 output. Confirm all tests pass. Do not test against a real server: I will
 run Plan and a canary against one myself.
 
