@@ -74,7 +74,9 @@ Active Directory (ActiveDirectory module)
   New-ADUser -Name -SamAccountName -UserPrincipalName -GivenName -Surname
       -DisplayName -Path <OU DN> -AccountPassword <SecureString>
       -Enabled <Boolean> -ChangePasswordAtLogon <Boolean> -Server <DC>
-  Get-ADForest (UPNSuffixes, to validate UPN suffixes)
+  Get-ADForest (RootDomain, Domains and UPNSuffixes, to validate UPN
+      suffixes). UPNSuffixes holds only the additional suffixes. The forest
+      root domain and every domain's DNS name are valid suffixes too.
   Get-ADOrganizationalUnit -Identity <DN> -Server <DC>
   sAMAccountName is at most 20 characters and must be unique in the domain.
 
@@ -117,11 +119,20 @@ Requirements:
    LegacyExchangeDN (optional). Ignore Site rows. The target address is
    Target, or Source when Target is blank. Reject blank and duplicate
    targets, duplicate SamAccountNames, sAMAccountNames over 20 characters,
-   UPN suffixes not in Get-ADForest UPNSuffixes, and OUs that do not
-   exist, before doing anything else.
+   UPN suffixes that are not valid in the forest, and OUs that do not
+   exist, before doing anything else. Valid suffixes are the forest
+   RootDomain, the DNS name of every domain in Get-ADForest Domains, and
+   every entry in UPNSuffixes. Do not check against UPNSuffixes alone: it
+   leaves out the default domain suffixes, so ordinary user@<domain> rows
+   would be rejected.
 2. Classify each row by what already exists, looking up the target address
-   with Get-Recipient and the UPN and sAMAccountName with Get-ADUser:
-   a. UserMailbox with that primary SMTP address: Ready, no change.
+   with Get-Recipient and the UPN and sAMAccountName with Get-ADUser. The
+   classification only decides how the mailbox comes to exist. Every row
+   that ends up with a mailbox (a, b or c) still goes through requirements
+   4 to 6, and its final Status is Ready only if none of them needed a
+   change, otherwise Updated (or Created for b and c).
+   a. UserMailbox with that primary SMTP address: the mailbox exists, no
+      need to create it. Continue with requirements 4 to 6.
    b. AD user with that UPN and no mail recipient: Enable-Mailbox.
    c. Nothing: New-ADUser, then Enable-Mailbox.
    d. RemoteUserMailbox, MailUser or MailContact with that address:
@@ -134,8 +145,8 @@ Requirements:
    cryptographic RNG, set ChangePasswordAtLogon, and create the account
    DISABLED unless -EnableNewAccounts is given. Never output the password.
    Tell me in the summary that passwords must be reset by the helpdesk.
-4. Addresses: if the mailbox's primary SMTP address after Enable-Mailbox is
-   not the target address, set it with -PrimarySmtpAddress and turn off
+4. Addresses: if the mailbox's primary SMTP address (after Enable-Mailbox,
+   for new mailboxes) is not the target address, set it with -PrimarySmtpAddress and turn off
    the email address policy for that mailbox only, and record it. If
    LegacyExchangeDN is given, add it as an X500 proxy address so replies to
    old mail and cached autocomplete entries still deliver.
@@ -170,7 +181,9 @@ Requirements:
 Before showing me the result, write Pester 5 tests with every AD and
 Exchange cmdlet mocked, covering each classification in requirement 2,
 the RemoteUserMailbox conflict, a duplicate sAMAccountName, a bad UPN
-suffix, Plan making no changes, Apply run twice making no second change,
+suffix, a UPN on the forest root domain (not in UPNSuffixes) accepted, an
+existing mailbox that still gets its X500 address and quota change and
+ends as Updated, Plan making no changes, Apply run twice making no second change,
 -LiftQuotasForRestore then Revert restoring the original quotas,
 -EwsMaxConcurrency 101 refused, and no password in any output. Confirm
 all tests pass.
@@ -198,9 +211,21 @@ Import-Module SharePointServer (Subscription Edition). Try both.
        RootWeb.Language)
   New-SPSite -Url <url> -OwnerAlias <account> -Template <name#config>
       [-Language <lcid>] [-ContentDatabase <db>] [-SecondaryOwnerAlias]
-  Set-SPSite -Identity <url> -SecondaryOwnerAlias <account>
-  Get-SPUser -Web <url> / New-SPClaimsPrincipal -Identity <account>
-      -IdentityType WindowsSamAccountName (to check a user resolves)
+  Get-SPUser -Web <url> [-Identity <login>] (IsSiteAdmin tells you whether
+      a user is already a site collection administrator)
+  New-SPUser -Web <url> -UserAlias <account> (adds the user to the site if
+      Get-SPUser does not find it)
+  Set-SPUser -Web <url> -Identity <login> -IsSiteCollectionAdmin <Boolean>
+      (adds or removes ONE site collection administrator without touching
+       the others)
+  New-SPClaimsPrincipal -Identity <account> -IdentityType
+      WindowsSamAccountName (to check a user resolves)
+
+Site collections can have many site collection administrators but only
+one primary and one secondary owner. Set-SPSite -OwnerAlias and
+-SecondaryOwnerAlias REPLACE those owners. Never call Set-SPSite with
+either of them on an existing site collection: to give the restore account
+admin rights, use Set-SPUser -IsSiteCollectionAdmin.
 
 Whether Veeam needs the target site collection to exist, and whether it
 must use the same template as the backed-up site, is UNVERIFIED. The
@@ -239,13 +264,19 @@ Requirements:
    -CreateMissingSites, a missing site is reported as Skip with a Detail
    saying the restore may need it to exist.
 4. Restore account: with -RestoreAccount and -GrantRestoreAccountAdmin,
-   set it as secondary site collection admin on each target where it is
-   not already an owner, after recording the previous secondary owner in
-   the revert file. Revert puts the previous value back. Without the
-   switch, report which targets it is not an admin on.
+   make it an additional site collection administrator on each target
+   where Get-SPUser does not already show it with IsSiteAdmin true: add it
+   with New-SPUser if it is not in the site, then Set-SPUser
+   -IsSiteCollectionAdmin $true. Do not change the primary or secondary
+   owner, and do not touch any other administrator. Record in the revert
+   file only the sites where the script made it an admin. Revert sets
+   -IsSiteCollectionAdmin $false on exactly those sites and nowhere else,
+   so an account that was already an admin stays one. Without the switch,
+   report which targets it is not an admin on.
 5. Users: with -UsersCsv (a list of accounts whose permissions the restore
    must keep), check each one resolves as a claims principal and report
-   the ones that do not. Do not create or change users in SharePoint.
+   the ones that do not. Apart from the restore account in requirement 4,
+   do not create or change users in SharePoint.
    Remind me in the summary that AD users come from pre-script 1.
 6. Sizes: print, per content database, the current size and the number of
    sites that will land in it, and warn when a database will be over
@@ -258,7 +289,9 @@ Before showing me the result, write Pester 5 tests with every SharePoint
 cmdlet mocked, covering: an existing matching site; a template mismatch;
 a missing site with and without -CreateMissingSites; a missing managed
 path; a full content database; an owner that does not resolve;
--GrantRestoreAccountAdmin then Revert; Plan making no changes; Apply run
+-GrantRestoreAccountAdmin then Revert, with the primary and secondary
+owners unchanged throughout and a site where the restore account was
+already an admin left that way after Revert; Plan making no changes; Apply run
 twice making no second change. Confirm all tests pass.
 
 (If your model cannot execute code, delete the paragraph above and run
@@ -274,7 +307,7 @@ those cases yourself.)
 * A new mailbox is not fully created in the mailbox database until it is first accessed. The canary restore confirms that the first EWS restore initializes it. If it does not, log on to one new mailbox, or send it a message, and try again.
 * New accounts are created disabled with a random password nobody sees, so nobody can sign in to a half-restored mailbox. Enable them and reset passwords once the restore is checked.
 * Large restores can fill transaction log volumes fast. Check free space on the log and database volumes, and that log truncation (backup or circular logging) will keep up.
-* Models tend to get these wrong: calling `Enable-Mailbox` on a user who already has a remote mailbox, editing `GlobalThrottlingPolicy`, granting `ApplicationImpersonation` themselves, printing the generated password, creating site collections with a default template, and not pinning a domain controller (so the next call cannot see the user it just created).
+* Models tend to get these wrong: calling `Enable-Mailbox` on a user who already has a remote mailbox, editing `GlobalThrottlingPolicy`, granting `ApplicationImpersonation` themselves, printing the generated password, creating site collections with a default template, using `Set-SPSite -SecondaryOwnerAlias` to grant admin rights (it replaces the real secondary owner), validating UPN suffixes against `UPNSuffixes` alone, skipping the address and quota steps for mailboxes that already exist, and not pinning a domain controller (so the next call cannot see the user it just created).
 
 ## Disclaimer
 

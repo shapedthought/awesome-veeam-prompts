@@ -7,7 +7,7 @@ Typical uses: recovering a large group of mailboxes after a ransomware event or 
 | | |
 | --- | --- |
 | **Product** | Veeam Backup for Microsoft 365 8 (8.6 at time of writing) |
-| **Interface** | Variant A: PowerShell (`Veeam.Archiver.PowerShell` and the Veeam Explorers cmdlets). Variant B: REST API v8 |
+| **Interface** | Variant A: PowerShell 7.4.2 or later (`Veeam.Archiver.PowerShell` and the Veeam Explorers cmdlets). Variant B: REST API v8 |
 | **Output** | PowerShell script (A) or Python script (B), CSV results file, log |
 | **Tested with** | Not yet. The cmdlet contract was checked against the Veeam Explorers PowerShell reference and the REST API v8 reference (pages dated 2026-08-21). Generate the script and run it against a lab before trusting it. |
 | **Author** | [@shapedthought](https://github.com/shapedthought) |
@@ -47,7 +47,7 @@ Paste this block **together with** the prompt if you want PowerShell.
 ## Cmdlet contract -- treat as ground truth
 
 Checked against the Veeam Backup for Microsoft 365 8 Veeam Explorers
-PowerShell reference. Use exactly these parameter sets. Do NOT invent
+PowerShell reference. Requires PowerShell 7.4.2 or later. Use exactly these parameter sets. Do NOT invent
 parameters, and do NOT guess anything marked UNVERIFIED below.
 
 Restore sessions (one per worker, see the prompt)
@@ -157,6 +157,9 @@ Mailboxes:
        onPremisesUserPassword, changedItems, deletedItems,
        markRestoredAsUnread, skipUnresolved, the four exclude flags.
        No casServer in the bulk body. Do NOT use it, see the prompt.
+  Since VB365 8.3 (KB4809), both endpoints above, and the folder and item
+  restoreTo endpoints, require at least one of changedItems or
+  deletedItems to be true. A request with both false is rejected.
   Restore calls return 200 with only a sessionId. They are asynchronous:
   progress and per-mailbox results come from the restore session events.
   Event property names are UNVERIFIED.
@@ -187,11 +190,14 @@ https://helpcenter.veeam.com/docs/vbo365/explorers_powershell/restore-vespitem.h
 https://helpcenter.veeam.com/references/vbo365/8/rest/tag/ExchangeMailbox
 https://learn.microsoft.com/en-us/exchange/client-developer/exchange-web-services/ews-throttling-in-exchange
 
-[Variant A, PowerShell] Target Windows PowerShell 5.1 and PowerShell 7 on
-the VB365 server, or a domain-joined machine with the Veeam Explorers
-installed. No PowerShell-7-only syntax (no ternary, no null-coalescing, no
-ForEach-Object -Parallel). Use a runspace pool for parallelism, and import
-the Veeam modules inside every runspace.
+[Variant A, PowerShell] Target PowerShell 7.4.2 or later, which VB365 8
+requires for its PowerShell modules, on the VB365 server or a
+domain-joined machine with the VB365 PowerShell toolkit and the Veeam
+Explorers installed. Add #Requires -Version 7.4 and check
+$PSVersionTable.PSVersion is at least 7.4.2 at startup. Do not try to
+support Windows PowerShell 5.1: the Veeam modules do not load there. Use a
+runspace pool or ForEach-Object -Parallel with -ThrottleLimit for
+parallelism, and import the Veeam modules inside every runspace.
 
 [Variant B, REST] Python 3.10+, standard library plus requests. Use a
 thread pool. CLI with argparse. Verify TLS by default, with a --ca-bundle
@@ -240,7 +246,12 @@ Requirements:
    ExcludeInPlaceHoldItems, ExcludeLitigationHoldItems, and for sites
    RestorePermissions, RestoreSubsites, RestoreListViews,
    SkipPermissionNotificationSending. Print the effective options in the
-   plan. Do not add options I did not ask for.
+   plan. Do not add options I did not ask for. Variant B only: since
+   VB365 8.3 the mailbox restore endpoints reject a request unless
+   changedItems or deletedItems is true. If there are Mailbox rows and
+   neither RestoreChanged nor RestoreDeleted is given, stop before Plan
+   with a message that says so and asks me to choose. Do not pick one for
+   me.
 7. Concurrency, the core of this script:
    a. -EwsMaxConcurrency is required for any Mailbox rows. It is the
       EWSMaxConcurrency value of the throttling policy that applies to the
@@ -302,7 +313,8 @@ with the same email; the email property missing from the mocked object;
 -EwsMaxConcurrency 101 refused; a throttling error that succeeds on retry;
 three throttling errors in a row reducing the worker count; one row
 failing while the others succeed; -Limit 1; -ResumeFrom skipping succeeded
-rows; -PreparedTargets skipping a row whose target is Conflict; Plan mode making no restore call; no password appearing in any
+rows; -PreparedTargets skipping a row whose target is Conflict; Variant B
+stopping when neither RestoreChanged nor RestoreDeleted is given; Plan mode making no restore call; no password appearing in any
 output. Confirm all tests pass. Do not test against a real server: I will
 run Plan and a canary against one myself.
 
@@ -321,7 +333,7 @@ those cases yourself.)
 * Check that the target Exchange and SharePoint versions are supported by your VB365 build. The VB365 8.6 release notes say support for Exchange 2016 and 2019 and SharePoint 2016 and 2019 is dropped in the next release.
 * Restoring from Exchange Online backups into Exchange Server needs a Target column for every row where the on-premises address differs from the backed-up one.
 * What is not confirmed on a live server: the parameters of `Get-VEXMailbox`, `Get-VESPSite` and their organization/database cmdlets in a VB365 session; the property names on mailbox, site and restore result objects; how many restore sessions VB365 allows at once; whether one restore session copes with parallel restores; how many EWS connections one mailbox restore opens; and, for Variant B, the token, restore session, stop, events and site restore paths. The prompt makes the script discover or check these and stop if they are missing.
-* Models tend to get these wrong: passing an array to `-Mailbox`, using the multiple-mailbox or bulk restore call "for speed", sharing one restore session across runspaces, forgetting to import the Veeam modules inside each runspace, leaving sessions open after an error, setting `-ExchangeWorkers` to 27 because that is the policy value, retrying throttling errors immediately with no backoff, and logging the credential object. Check for each of these in the output.
+* Models tend to get these wrong: writing Variant A for Windows PowerShell 5.1, sending a Variant B mailbox restore with both `changedItems` and `deletedItems` false, passing an array to `-Mailbox`, using the multiple-mailbox or bulk restore call "for speed", sharing one restore session across runspaces, forgetting to import the Veeam modules inside each runspace, leaving sessions open after an error, setting `-ExchangeWorkers` to 27 because that is the policy value, retrying throttling errors immediately with no backoff, and logging the credential object. Check for each of these in the output.
 
 ## Disclaimer
 
