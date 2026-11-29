@@ -42,9 +42,12 @@ site collection or content database. Never change an existing object
 except in the specific ways the prompt allows, and record every change in
 the revert file before making it.
 
-Pin every AD, Exchange and SharePoint call to one domain controller
-(-DomainController / -Server), given as a parameter, so newly created
-objects are visible to the next call without waiting for replication.
+Pin every AD and Exchange call to one domain controller (-Server for the
+ActiveDirectory cmdlets, -DomainController for Exchange), given as a
+parameter, so newly created objects are visible to the next call without
+waiting for replication. SharePoint cmdlets take no domain controller
+parameter: do not add one, and do not include it in the startup syntax
+check below.
 
 At startup, run Get-Command <cmdlet> -Syntax for every cmdlet the script
 uses and STOP, printing the syntax, if a parameter it needs is missing.
@@ -255,14 +258,24 @@ Requirements:
    row: the web application exists; the managed path exists; the content
    database, if given, exists and has room (CurrentSiteCount below
    MaximumSiteCount); the Owner resolves as a claims principal.
-3. Classify: site collection exists with the same template: Ready.
-   Exists with a different template or language: Conflict, naming both,
-   because restoring into a mismatched template is not something I want
-   decided for me. Missing: Planned for creation, created in Apply only
-   when -CreateMissingSites is given, with New-SPSite using the Template,
-   Language, Owner and ContentDatabase from the row. Without
-   -CreateMissingSites, a missing site is reported as Skip with a Detail
-   saying the restore may need it to exist.
+3. Classify. The classification only decides whether the site collection
+   has to be created. It does not decide the final Status.
+   a. Exists, and the template matches and, if the row gives a Language,
+      the language matches too: exists, no need to create it.
+   b. Exists, but the template differs, or a Language is given and it
+      differs: Conflict, naming both values, because restoring into a
+      mismatched site is not something I want decided for me. A Conflict
+      row gets no further changes.
+   c. Missing: Planned for creation, created in Apply only when
+      -CreateMissingSites is given, with New-SPSite using the Template,
+      Language, Owner and ContentDatabase from the row. Without
+      -CreateMissingSites, the row is Skip with a Detail saying the restore
+      may need the site to exist, and gets no further changes.
+   Every site from a, and every site created from c, then goes through
+   requirement 4. Its final Status is Ready only if requirement 4 needed
+   no change, Updated if requirement 4 made a change to an existing site,
+   and Created for a site created in this run. In Plan, report the
+   requirement 4 change that Apply would make.
 4. Restore account: with -RestoreAccount and -GrantRestoreAccountAdmin,
    make it an additional site collection administrator on each target
    where Get-SPUser does not already show it with IsSiteAdmin true: add it
@@ -286,7 +299,10 @@ Requirements:
    -PreparedTargets input.
 
 Before showing me the result, write Pester 5 tests with every SharePoint
-cmdlet mocked, covering: an existing matching site; a template mismatch;
+cmdlet mocked, covering: an existing matching site; an existing matching
+site where the restore account is not yet an admin, which gets the grant
+and ends as Updated; a template mismatch; a matching template with a
+different language (Conflict);
 a missing site with and without -CreateMissingSites; a missing managed
 path; a full content database; an owner that does not resolve;
 -GrantRestoreAccountAdmin then Revert, with the primary and secondary
