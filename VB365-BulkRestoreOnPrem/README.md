@@ -12,6 +12,8 @@ Typical uses: recovering a large group of mailboxes after a ransomware event or 
 | **Tested with** | Not yet. The cmdlet contract was checked against the Veeam Explorers PowerShell reference and the REST API v8 reference (pages dated 2026-08-21). Generate the script and run it against a lab before trusting it. |
 | **Author** | [@shapedthought](https://github.com/shapedthought) |
 
+**Before the restore, prepare the targets.** Target mailboxes and site collections must exist first. The two pre-scripts in [PREPARE.md](PREPARE.md) create missing AD users and mailboxes, check or create site collections, and can set up the restore account's throttling policy. Their results files are passed to the restore script with `-PreparedTargets`.
+
 There are two blocks to paste, in this order:
 
 1. The contract for your variant: the [cmdlet contract](#variant-a-cmdlet-contract) for PowerShell, or the [REST contract](#variant-b-rest-contract) for the API. It pins what is documented and lists what is not, so the model checks it at run time instead of inventing it.
@@ -211,7 +213,11 @@ Requirements:
    Folder (optional, mailboxes only: a folder to restore into). Trim
    values. Reject blank, duplicate and unknown-Workload rows, and report
    them before doing anything else. Two rows writing to the same target is
-   an error.
+   an error. -PreparedTargets takes one or more results CSVs from the
+   preparation scripts. When it is given, a row is restored only if its
+   target appears there with Status Ready, Created or Updated. Every other
+   row is Skipped with the preparation status in the error column. Warn,
+   in Plan and Restore, when -PreparedTargets is not given.
 3. Restore point: -PointInTime (a date and time) or latest by default.
    Print the restore point actually used in the plan.
 4. Resolving sources: match each Source against the backed-up data with an
@@ -296,7 +302,7 @@ with the same email; the email property missing from the mocked object;
 -EwsMaxConcurrency 101 refused; a throttling error that succeeds on retry;
 three throttling errors in a row reducing the worker count; one row
 failing while the others succeed; -Limit 1; -ResumeFrom skipping succeeded
-rows; Plan mode making no restore call; no password appearing in any
+rows; -PreparedTargets skipping a row whose target is Conflict; Plan mode making no restore call; no password appearing in any
 output. Confirm all tests pass. Do not test against a real server: I will
 run Plan and a canary against one myself.
 
@@ -306,6 +312,7 @@ those cases yourself.)
 
 ## Notes
 
+* Run the [preparation scripts](PREPARE.md) first, and their Revert mode after the restore is checked.
 * **Run in this order: Plan, then a canary Restore with `-Limit 1 -ExchangeWorkers 1` on a test mailbox, check it in Outlook, then ramp up.** Raise `-ExchangeWorkers` a step at a time (1, 2, 4, 8) and watch the throttling count in the progress line. Stop raising it when throttling events appear or throughput stops improving.
 * Restores write into production mailboxes and sites. Restoring changed items adds item versions, so a second run over the same mailbox can create duplicates. Use `-ResumeFrom` after an interrupted run rather than rerunning the whole list.
 * The restore account needs the permissions listed in the [Veeam Explorers required permissions](https://helpcenter.veeam.com/docs/vbo365/explorers/vex_required_permissions.html) page for on-premises Exchange and SharePoint. A dedicated service account keeps its EWS budget separate from anyone's interactive sessions.
