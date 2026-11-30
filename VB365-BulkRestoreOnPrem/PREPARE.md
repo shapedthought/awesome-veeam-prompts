@@ -57,9 +57,17 @@ transcript, a CSV or the revert file. Prompt for credentials with
 Get-Credential.
 
 Results CSV: one row per input row with every column of the input, plus
+EffectiveTarget (Target, or Source when Target is blank, trimmed),
 Action (None, Create, Update, Skip), Status (Ready, Planned, Created,
 Updated, Conflict, Failed), Detail and Error. Write each row as it
 finishes. Exit non-zero if any row is Conflict or Failed.
+
+Status by mode: Ready means the target exists and needs no change, in
+either mode. In Plan, every row that needs a create or an update is
+Planned, never Created or Updated. Only Apply writes Created or Updated,
+and only after the change has succeeded. The restore script treats
+Ready, Created and Updated as restorable, so a Plan-mode CSV must never
+contain the last two.
 
 Windows PowerShell 5.1. No PowerShell-7-only syntax. Comment-based help
 with examples in this order: Plan, Apply with -Limit 1, Apply, Revert.
@@ -133,7 +141,8 @@ Requirements:
    classification only decides how the mailbox comes to exist. Every row
    that ends up with a mailbox (a, b or c) still goes through requirements
    4 to 6, and its final Status is Ready only if none of them needed a
-   change, otherwise Updated (or Created for b and c).
+   change. Otherwise it is Planned in Plan mode, and in Apply, once the
+   changes succeed, Updated (or Created for b and c).
    a. UserMailbox with that primary SMTP address: the mailbox exists, no
       need to create it. Continue with requirements 4 to 6.
    b. AD user with that UPN and no mail recipient: Enable-Mailbox.
@@ -186,7 +195,8 @@ Exchange cmdlet mocked, covering each classification in requirement 2,
 the RemoteUserMailbox conflict, a duplicate sAMAccountName, a bad UPN
 suffix, a UPN on the forest root domain (not in UPNSuffixes) accepted, an
 existing mailbox that still gets its X500 address and quota change and
-ends as Updated, Plan making no changes, Apply run twice making no second change,
+ends as Updated, Plan making no changes and writing Planned (never
+Created or Updated) for rows that need a change, Apply run twice making no second change,
 -LiftQuotasForRestore then Revert restoring the original quotas,
 -EwsMaxConcurrency 101 refused, and no password in any output. Confirm
 all tests pass.
@@ -279,9 +289,9 @@ Requirements:
       further changes. Never mark a site that does not exist as Ready.
    Every site from a, and every site created from c, then goes through
    requirement 4. Its final Status is Ready only if requirement 4 needed
-   no change, Updated if requirement 4 made a change to an existing site,
-   and Created for a site created in this run. In Plan, report the
-   requirement 4 change that Apply would make.
+   no change. Otherwise, in Plan it is Planned, with the change Apply
+   would make in Detail. In Apply, once the change succeeds, it is Updated
+   for an existing site and Created for a site created in this run.
 4. Restore account: with -RestoreAccount and -GrantRestoreAccountAdmin,
    make it an additional site collection administrator on each target
    where Get-SPUser does not already show it with IsSiteAdmin true: add it
@@ -328,7 +338,8 @@ are created; a missing managed
 path; a full content database; an owner that does not resolve;
 -GrantRestoreAccountAdmin then Revert, with the primary and secondary
 owners unchanged throughout and a site where the restore account was
-already an admin left that way after Revert; Plan making no changes; Apply run
+already an admin left that way after Revert; Plan making no changes and
+writing Planned (never Created or Updated) for rows that need a change; Apply run
 twice making no second change. Confirm all tests pass.
 
 (If your model cannot execute code, delete the paragraph above and run

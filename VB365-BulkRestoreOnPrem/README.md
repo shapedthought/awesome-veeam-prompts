@@ -221,8 +221,14 @@ Requirements:
    them before doing anything else. Two rows writing to the same target is
    an error. -PreparedTargets takes one or more results CSVs from the
    preparation scripts. When it is given, a row is restored only if its
-   target appears there with Status Ready, Created or Updated. Every other
-   row is Skipped with the preparation status in the error column. Warn,
+   effective target appears there with Status Ready, Created or Updated.
+   The effective target is Target, or Source when Target is blank, trimmed.
+   Compare it, case-insensitive and for the same Workload, with the
+   EffectiveTarget column the preparation scripts write. Never join on the
+   raw Target column: original-location rows have it blank. If an
+   EffectiveTarget column is missing, stop with a message saying the file
+   is not a preparation results file. Every other row is Skipped with the
+   preparation status in the error column. Warn,
    in Plan and Restore, when -PreparedTargets is not given.
 3. Restore point: -PointInTime (a date and time) or latest by default.
    Print the restore point actually used in the plan.
@@ -290,7 +296,10 @@ Requirements:
 9. Results: one row per input row with Workload, Source, Target, resolved
    object, restore point, worker, start and end time, duration, attempts,
    throttled count, status (Planned, NotFound, Ambiguous, Succeeded,
-   Failed, Throttled, Skipped) and error. Add the counts from the restore
+   Failed, Skipped) and error. A row that runs out of retries on
+   throttling is Failed, with "Throttled: retries exhausted" in the error
+   column and the throttled count showing how often it was hit. There is
+   no separate Throttled status. Add the counts from the restore
    result object if they exist (discover with Get-Member or from the
    events). Write each row as it finishes, not at the end, so a killed run
    still leaves a usable file.
@@ -317,7 +326,10 @@ call mocked (Pester 5 for Variant A, pytest for Variant B), covering: a
 mailbox found and restored; a mailbox not found; two backed-up mailboxes
 with the same email; the email property missing from the mocked object;
 -ExchangeWorkers greater than -EwsMaxConcurrency refused;
--EwsMaxConcurrency 101 refused; a throttling error that succeeds on retry;
+-EwsMaxConcurrency 101 refused; a throttling error that succeeds on retry; a row that runs out of
+retries on throttling recorded as Failed and the run exiting 1; an
+original-location row (blank Target) matched to its preparation result
+by Source;
 three throttling errors in a row reducing the worker count; one row
 failing while the others succeed; -Limit 1; -ResumeFrom skipping succeeded
 rows; -PreparedTargets skipping a row whose target is Conflict; Variant B
